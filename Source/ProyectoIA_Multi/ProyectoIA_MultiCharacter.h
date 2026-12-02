@@ -5,12 +5,16 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Logging/LogMacros.h"
+//#include "Data/IAimSource.h"
+#include "AbilitySystemInterface.h"
+#include "GameplayTagContainer.h"
 #include "ProyectoIA_MultiCharacter.generated.h"
 
 class USpringArmComponent;
 class UCameraComponent;
 class APlayerState;
 class UInputAction;
+class UWeaponComponent;
 struct FInputActionValue;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
@@ -20,7 +24,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
  *  Implements a controllable orbiting camera
  */
 UCLASS(abstract)
-class AProyectoIA_MultiCharacter : public ACharacter
+class AProyectoIA_MultiCharacter : public ACharacter, public IAbilitySystemInterface
 {
 	GENERATED_BODY()
 
@@ -31,6 +35,10 @@ class AProyectoIA_MultiCharacter : public ACharacter
 	/** Follow camera */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components", meta = (AllowPrivateAccess = "true"))
 	UCameraComponent* FollowCamera;
+
+	/** Weapon component */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components", meta = (AllowPrivateAccess = "true"))
+	UWeaponComponent* WeaponComponent;
 
 protected:
 
@@ -52,6 +60,12 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category = "Input")
 	UInputAction* DestroyInput;
+
+	UPROPERTY(EditAnywhere, Category = "Input")
+	UInputAction* FireInput;
+
+	UPROPERTY(EditAnywhere, Category = "Input")
+	UInputAction* SprintInput;
 
 public:
 
@@ -96,6 +110,19 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Input")
 	virtual void OnDestroy();
 
+	UFUNCTION(BlueprintCallable, Category = "Input")
+	virtual void DoFire();
+
+	UFUNCTION(BlueprintCallable, Category = "Input")
+	virtual void StartSprinting();
+
+	UFUNCTION(BlueprintCallable, Category = "Input")
+	virtual void StopSprinting();
+
+	UFUNCTION(BlueprintCallable, Category = "Input")
+	bool HasStateTag(FGameplayTag& TagToCheck);
+
+
 public:
 
 	/** Returns CameraBoom subobject **/
@@ -107,5 +134,26 @@ public:
 	virtual void OnRep_PlayerState();
 
 	virtual void PossessedBy(AController* NewController) override;
+
+	void InitAbilityActorInfo();
+
+	UFUNCTION(BlueprintCallable, Category = "State")
+	void ToggleStun(bool bIsStunned);
+
+	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+
+public:
+	// Arreglo para configurar las habilidades desde el Blueprint del personaje
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "GAS|Abilities")
+	TArray<TSubclassOf<class UGameplayAbility>> DefaultAbilities;
+
+	// Función para otorgar las habilidades al componente
+	void GiveDefaultAbilities();
+
+private:
+	FGameplayTag SprintTag;
+
+	FGameplayTag StunTag;
+
 };
 

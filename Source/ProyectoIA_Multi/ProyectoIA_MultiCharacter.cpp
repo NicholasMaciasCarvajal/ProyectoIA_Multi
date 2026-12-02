@@ -11,6 +11,10 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputActionValue.h"
 #include "DrawDebugHelpers.h"
+#include "AbilitySystemComponent.h"
+#include "ProyectoIA_MultiPlayerState.h"
+#include "GameplayTagsManager.h"
+#include "WeaponComponent.h"
 #include "ProyectoIA_Multi.h"
 #include "GameFramework/PlayerState.h"
 #include "ProyectoIA_MultiPlayerController.h"
@@ -77,8 +81,11 @@ AProyectoIA_MultiCharacter::AProyectoIA_MultiCharacter()
 	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	FollowCamera->bUsePawnControlRotation = false;
 
-	// Note: The skeletal mesh and anim blueprint references on the Mesh component (inherited from Character) 
-	// are set in the derived blueprint asset named ThirdPersonCharacter (to avoid direct content references in C++)
+	WeaponComponent = CreateDefaultSubobject<UWeaponComponent>(TEXT("WeaponComponent"));
+
+	SprintTag = UGameplayTagsManager::Get().RequestGameplayTag(FName("State.Movement.Sprinting"), true);
+	StunTag = UGameplayTagsManager::Get().RequestGameplayTag(FName("State.Debuff.Stunned"), true);
+
 }
 
 void AProyectoIA_MultiCharacter::BeginPlay()
@@ -124,6 +131,14 @@ void AProyectoIA_MultiCharacter::SetupPlayerInputComponent(UInputComponent* Play
 
 		// Looking
 		EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &AProyectoIA_MultiCharacter::Look);
+	
+		EnhancedInputComponent->BindAction(DestroyInput, ETriggerEvent::Started, this, &AProyectoIA_MultiCharacter::OnDestroy);
+
+		EnhancedInputComponent->BindAction(FireInput, ETriggerEvent::Started, this, &AProyectoIA_MultiCharacter::DoFire);
+
+		EnhancedInputComponent->BindAction(SprintInput, ETriggerEvent::Started, this, &AProyectoIA_MultiCharacter::StartSprinting);
+	
+		EnhancedInputComponent->BindAction(SprintInput, ETriggerEvent::Completed, this, &AProyectoIA_MultiCharacter::StopSprinting);
 	}
 	else
 	{
@@ -206,16 +221,97 @@ void AProyectoIA_MultiCharacter::OnDestroy()
 	}
 }
 
+void AProyectoIA_MultiCharacter::GiveDefaultAbilities()
+{
+	// Las habilidades solo se otorgan en el servidor (Authority)
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	{
+		for (TSubclassOf<UGameplayAbility> AbilityClass : DefaultAbilities)
+		{
+			if (AbilityClass)
+			{
+				// Otorga la habilidad (Nivel 1, InputID por defecto, y el Character como SourceObject)
+				ASC->GiveAbility(FGameplayAbilitySpec(AbilityClass, 1, INDEX_NONE, this));
+			}
+		}
+	}
+}
+
+void AProyectoIA_MultiCharacter::DoFire()
+{
+	if (WeaponComponent)
+	{
+		WeaponComponent->TryStartFire();
+	}
+}
+
+void AProyectoIA_MultiCharacter::StartSprinting()
+{
+	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	{
+		// Intenta activar cualquier habilidad que posea el tag "State.Movement.Sprinting"
+		FGameplayTagContainer TagContainer(SprintTag);
+		ASC->TryActivateAbilitiesByTag(TagContainer);
+	}
+}
+
+void AProyectoIA_MultiCharacter::StopSprinting()
+{
+	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	{
+		// Cancela activamente las habilidades relacionadas al tag de Sprint
+		FGameplayTagContainer TagContainer(SprintTag);
+		ASC->CancelAbilities(&TagContainer);
+	}
+}
+
+bool AProyectoIA_MultiCharacter::HasStateTag(FGameplayTag& TagToCheck)
+{
+	AProyectoIA_MultiPlayerState* PS = GetPlayerState<AProyectoIA_MultiPlayerState>();
+
+	if (PS)
+	{
+		if (UAbilitySystemComponent* ASC = PS->GetAbilitySystemComponent())
+		{
+			return ASC->HasMatchingGameplayTag(TagToCheck);
+		}
+		return false;
+	}
+	return false;
+}
+
 void AProyectoIA_MultiCharacter::OnRep_PlayerState()
 {
 	Super::OnRep_PlayerState();
 
-	APlayerState* PS = GetPlayerState();
-	if (PS && IsLocallyControlled())
+	CurrentPS = GetPlayerState();
+	if (CurrentPS)
 	{
-		CurrentPS = PS;
-		UE_LOG(LogTemp, Display, TEXT("Player: %d, Score : %f"), CurrentPS->GetPlayerId(), CurrentPS->GetScore());
+		if (IsLocallyControlled())
+		{
+			UE_LOG(LogTemp, Display, TEXT("Player: %d, Score : %f"), CurrentPS->GetPlayerId(), CurrentPS->GetScore());
+		}
+
+		// INICIALIZAR GAS EN EL CLIENTE
+		if (AProyectoIA_MultiPlayerState* PS = Cast<AProyectoIA_MultiPlayerState>(CurrentPS))
+		{
+			PS->GetAbilitySystemComponent()->InitAbilityActorInfo(PS, this);
+		}
 	}
+}
+
+UAbilitySystemComponent* AProyectoIA_MultiCharacter::GetAbilitySystemComponent() const
+{
+	if (CurrentPS)
+	{
+		return Cast<IAbilitySystemInterface>(CurrentPS)->GetAbilitySystemComponent();
+	}
+	return nullptr;
 }
 
 void AProyectoIA_MultiCharacter::PossessedBy(AController* NewController)
@@ -223,8 +319,38 @@ void AProyectoIA_MultiCharacter::PossessedBy(AController* NewController)
 	Super::PossessedBy(NewController);
 
 	CurrentPS = GetPlayerState();
-	if (CurrentPS && IsLocallyControlled())
+	if (CurrentPS)
 	{
-		UE_LOG(LogTemp, Display, TEXT("Player: %d, Score : %f"), CurrentPS->GetPlayerId(), CurrentPS->GetScore());
+		if (IsLocallyControlled())
+		{
+			UE_LOG(LogTemp, Display, TEXT("Player: %d, Score : %f"), CurrentPS->GetPlayerId(), CurrentPS->GetScore());
+		}
+
+		// INICIALIZAR GAS EN EL SERVIDOR
+		if (AProyectoIA_MultiPlayerState* PS = Cast<AProyectoIA_MultiPlayerState>(CurrentPS))
+		{
+			PS->GetAbilitySystemComponent()->InitAbilityActorInfo(PS, this);
+
+			// OTORGAR HABILIDADES INICIALES
+			GiveDefaultAbilities();
+		}
+	}
+}
+
+void AProyectoIA_MultiCharacter::ToggleStun(bool bIsStunned)
+{
+	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	{
+		if (bIsStunned)
+		{
+			if (!ASC->HasMatchingGameplayTag(StunTag))
+			{
+				ASC->AddLooseGameplayTag(StunTag);
+			}
+		}
+		else
+		{
+			ASC->RemoveLooseGameplayTag(StunTag);
+		}
 	}
 }
